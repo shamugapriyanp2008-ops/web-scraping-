@@ -8,10 +8,12 @@ import {
   Lightbulb,
   Menu,
   SlidersHorizontal,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { cleanDataset, DEFAULT_CLEANING_OPTIONS } from './lib/cleaner';
 import { buildInsightsPayload, performEDA } from './lib/eda';
+import { parseUploadedDataset } from './lib/fileLoader';
 import type {
   ActiveSection,
   AIInsightsResponse,
@@ -19,6 +21,7 @@ import type {
   ScrapeResult,
 } from './types';
 import { OverviewView } from './components/OverviewView';
+import { UploadView } from './components/UploadView';
 import { ScraperView, type ScrapeOptions } from './components/ScraperView';
 import { CleaningView } from './components/CleaningView';
 import { EDAView } from './components/EDAView';
@@ -33,45 +36,58 @@ const NAV_ITEMS: Array<{
   requiresData?: boolean;
 }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'upload', label: 'Upload Dataset', icon: UploadCloud },
   { id: 'scraper', label: 'Web Scraper', icon: Globe },
   { id: 'cleaning', label: 'Data Cleaning', icon: SlidersHorizontal, requiresData: true },
-  { id: 'eda', label: 'EDA Statistics', icon: FileSpreadsheet, requiresData: true },
+  { id: 'eda', label: 'EDA & Outliers', icon: FileSpreadsheet, requiresData: true },
   { id: 'charts', label: 'Visualizations', icon: BarChart3, requiresData: true },
   { id: 'insights', label: 'AI Insights', icon: Lightbulb, requiresData: true },
-  { id: 'export', label: 'Export & Report', icon: Download, requiresData: true },
+  { id: 'export', label: 'Reports & Export', icon: Download, requiresData: true },
 ];
 
 const SECTION_LABELS: Record<ActiveSection, string> = {
   overview: 'Overview',
+  upload: 'Upload Dataset',
   scraper: 'Web Scraper',
   cleaning: 'Data Cleaning',
-  eda: 'EDA Statistics',
+  eda: 'EDA & Outliers',
   charts: 'Visualizations',
   insights: 'AI Insights',
-  export: 'Export & Report',
+  export: 'Reports & Export',
 };
 
 function EmptyDataState({
   title,
-  onGoToScraper,
+  onUpload,
+  onScrape,
 }: {
   title: string;
-  onGoToScraper: () => void;
+  onUpload: () => void;
+  onScrape: () => void;
 }) {
   return (
     <div className="bg-white border border-slate-200 rounded-lg p-12 text-center max-w-xl mx-auto mt-8">
-      <Globe className="w-8 h-8 text-slate-400 mx-auto mb-3" />
-      <h2 className="text-base font-semibold text-slate-900">{title} requires scraped data</h2>
+      <UploadCloud className="w-8 h-8 text-slate-400 mx-auto mb-3" />
+      <h2 className="text-base font-semibold text-slate-900">{title} requires an active dataset</h2>
       <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-        Start by extracting live records from a publicly accessible webpage in the Web Scraper tab. All cleaning logs, statistics, charts, and exports are computed dynamically from real data.
+        Upload a CSV or Excel file, or scrape a publicly accessible webpage. Every calculation, outlier check, chart, and report is generated dynamically from your real dataset.
       </p>
-      <button
-        type="button"
-        onClick={onGoToScraper}
-        className="mt-5 inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors"
-      >
-        Open Web Scraper
-      </button>
+      <div className="mt-5 flex items-center justify-center gap-3">
+        <button
+          type="button"
+          onClick={onUpload}
+          className="px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors"
+        >
+          Upload CSV / Excel
+        </button>
+        <button
+          type="button"
+          onClick={onScrape}
+          className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
+        >
+          Open Web Scraper
+        </button>
+      </div>
     </div>
   );
 }
@@ -80,6 +96,11 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<ActiveSection>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Dataset upload state
+  const [uploadedFileRef, setUploadedFileRef] = useState<File | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
   // Scraper state
   const [urlInput, setUrlInput] = useState('https://books.toscrape.com/');
   const [maxPages, setMaxPages] = useState(2);
@@ -87,7 +108,9 @@ export default function App() {
   const [isScraping, setIsScraping] = useState(false);
   const [progressStep, setProgressStep] = useState('');
   const [scrapeError, setScrapeError] = useState<string | null>(null);
-  const [scrapeResult, setScrapeResult] = useState<ScrapeResult | null>(null);
+
+  // Active dataset (from either CSV/Excel upload or live web scrape)
+  const [dataset, setDataset] = useState<ScrapeResult | null>(null);
 
   // Cleaning state
   const [cleaningOptions, setCleaningOptions] = useState<CleaningOptions>(DEFAULT_CLEANING_OPTIONS);
@@ -98,14 +121,37 @@ export default function App() {
   const [insightsError, setInsightsError] = useState<string | null>(null);
 
   const cleaningOutput = useMemo(() => {
-    if (!scrapeResult) return null;
-    return cleanDataset(scrapeResult.records, scrapeResult.meta.columns, cleaningOptions);
-  }, [scrapeResult, cleaningOptions]);
+    if (!dataset) return null;
+    return cleanDataset(dataset.records, dataset.meta.columns, cleaningOptions);
+  }, [dataset, cleaningOptions]);
 
   const edaOutput = useMemo(() => {
-    if (!scrapeResult || !cleaningOutput) return null;
-    return performEDA(cleaningOutput.cleanedRecords, scrapeResult.meta.columns);
-  }, [scrapeResult, cleaningOutput]);
+    if (!dataset || !cleaningOutput) return null;
+    return performEDA(cleaningOutput.cleanedRecords, dataset.meta.columns);
+  }, [dataset, cleaningOutput]);
+
+  async function handleFileSelected(file: File, sheetName?: string) {
+    setIsUploading(true);
+    setUploadError(null);
+    setInsights(null);
+    setInsightsError(null);
+    try {
+      const parsed = await parseUploadedDataset(file, sheetName);
+      setUploadedFileRef(file);
+      setDataset(parsed);
+      setActiveSection('upload');
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Unable to parse the uploaded file.');
+      setActiveSection('upload');
+    } finally {
+      setIsUploading(false);
+    }
+  }
+
+  async function handleSheetChange(sheetName: string) {
+    if (!uploadedFileRef) return;
+    await handleFileSelected(uploadedFileRef, sheetName);
+  }
 
   async function handleScrape(override?: Partial<ScrapeOptions>) {
     const targetUrl = (override?.url ?? urlInput).trim();
@@ -121,7 +167,7 @@ export default function App() {
     setProgressStep('Validating URL and checking robots.txt rules...');
 
     const progressTimer = setTimeout(() => {
-      setProgressStep('Fetching HTML content and parsing structured records...');
+      setProgressStep('Fetching HTML content and extracting structured records...');
     }, 900);
 
     try {
@@ -139,7 +185,11 @@ export default function App() {
       if (!response.ok) {
         throw new Error(data.error || 'Failed to scrape the target website.');
       }
-      setScrapeResult(data as ScrapeResult);
+      setUploadedFileRef(null);
+      setDataset({
+        ...(data as ScrapeResult),
+        meta: { ...(data as ScrapeResult).meta, sourceKind: 'scrape' },
+      });
       if (activeSection === 'overview') {
         setActiveSection('scraper');
       }
@@ -153,13 +203,13 @@ export default function App() {
   }
 
   async function handleGenerateInsights() {
-    if (!scrapeResult || !cleaningOutput || !edaOutput) return;
+    if (!dataset || !cleaningOutput || !edaOutput) return;
     setIsGeneratingInsights(true);
     setInsightsError(null);
 
     try {
       const payload = buildInsightsPayload(
-        scrapeResult.meta,
+        dataset.meta,
         cleaningOutput.summary,
         edaOutput,
         cleaningOutput.cleanedRecords
@@ -194,7 +244,7 @@ export default function App() {
           onClick={() => navigate('overview')}
           className="font-display text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap"
         >
-          Scrape &amp; EDA Lab
+          Smart EDA
         </button>
         <button
           type="button"
@@ -210,13 +260,13 @@ export default function App() {
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeSection === item.id;
-          const locked = Boolean(item.requiresData && !scrapeResult);
+          const locked = Boolean(item.requiresData && !dataset);
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => navigate(item.id)}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`w-full flex items-center px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                 active
                   ? 'bg-blue-50 text-blue-800'
                   : locked
@@ -233,13 +283,13 @@ export default function App() {
         })}
       </nav>
 
-      {scrapeResult && cleaningOutput && (
+      {dataset && cleaningOutput && (
         <div className="p-4 border-t border-slate-200 text-xs space-y-1">
-          <div className="font-medium text-slate-800 truncate" title={scrapeResult.meta.pageTitle}>
-            {scrapeResult.meta.pageTitle}
+          <div className="font-medium text-slate-800 truncate" title={dataset.meta.pageTitle}>
+            {dataset.meta.pageTitle}
           </div>
           <div className="text-slate-500 tabular-nums">
-            {cleaningOutput.cleanedRecords.length} rows · {scrapeResult.meta.columns.length} cols
+            {cleaningOutput.cleanedRecords.length} rows · {dataset.meta.columns.length} cols
           </div>
         </div>
       )}
@@ -248,12 +298,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
-      {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-60 shrink-0 bg-white border-r border-slate-200 sticky top-0 h-screen">
         {sidebarContent}
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
@@ -267,9 +315,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar Contract: Breadcrumb on left, 1 primary action on right */}
         <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -281,7 +327,7 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-400 hidden sm:inline whitespace-nowrap">Analytics</span>
+              <span className="text-slate-400 hidden sm:inline whitespace-nowrap">Smart EDA</span>
               <span className="text-slate-300 hidden sm:inline" aria-hidden="true">/</span>
               <span className="font-semibold text-slate-900 truncate whitespace-nowrap">
                 {SECTION_LABELS[activeSection]}
@@ -290,28 +336,27 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {scrapeResult ? (
+            {dataset ? (
               <button
                 type="button"
                 onClick={() => navigate('export')}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
-                Export Report
+                Export PDF
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => navigate('scraper')}
+                onClick={() => navigate('upload')}
                 className="px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
               >
-                New Scrape
+                Upload Dataset
               </button>
             )}
           </div>
         </header>
 
-        {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
           {activeSection === 'overview' && (
             <OverviewView
@@ -320,12 +365,25 @@ export default function App() {
               isScraping={isScraping}
               progressStep={progressStep}
               error={scrapeError}
-              scrapeResult={scrapeResult}
+              scrapeResult={dataset}
               cleaning={cleaningOutput?.summary ?? null}
               eda={edaOutput}
               insights={insights}
               onScrape={handleScrape}
+              onFileSelected={(file) => handleFileSelected(file)}
               onNavigate={navigate}
+            />
+          )}
+
+          {activeSection === 'upload' && (
+            <UploadView
+              dataset={dataset}
+              eda={edaOutput}
+              isLoading={isUploading}
+              error={uploadError}
+              onFileSelected={handleFileSelected}
+              onSheetChange={handleSheetChange}
+              onGoToCleaning={() => navigate('cleaning')}
             />
           )}
 
@@ -340,75 +398,97 @@ export default function App() {
               isScraping={isScraping}
               progressStep={progressStep}
               error={scrapeError}
-              scrapeResult={scrapeResult}
+              scrapeResult={dataset?.meta.sourceKind === 'scrape' ? dataset : null}
               onScrape={handleScrape}
               onGoToCleaning={() => navigate('cleaning')}
             />
           )}
 
           {activeSection === 'cleaning' &&
-            (scrapeResult && cleaningOutput ? (
+            (dataset && cleaningOutput ? (
               <CleaningView
                 options={cleaningOptions}
                 onOptionsChange={setCleaningOptions}
                 summary={cleaningOutput.summary}
-                rawRecords={scrapeResult.records}
+                rawRecords={dataset.records}
                 cleanedRecords={cleaningOutput.cleanedRecords}
-                columns={scrapeResult.meta.columns}
+                columns={dataset.meta.columns}
                 onGoToEDA={() => navigate('eda')}
               />
             ) : (
-              <EmptyDataState title="Data Cleaning" onGoToScraper={() => navigate('scraper')} />
+              <EmptyDataState
+                title="Data Cleaning"
+                onUpload={() => navigate('upload')}
+                onScrape={() => navigate('scraper')}
+              />
             ))}
 
           {activeSection === 'eda' &&
-            (scrapeResult && cleaningOutput && edaOutput ? (
+            (dataset && cleaningOutput && edaOutput ? (
               <EDAView
+                records={cleaningOutput.cleanedRecords}
+                columns={dataset.meta.columns}
                 eda={edaOutput}
                 duplicatesRemoved={cleaningOutput.summary.duplicatesRemoved}
                 onGoToCharts={() => navigate('charts')}
               />
             ) : (
-              <EmptyDataState title="EDA Statistics" onGoToScraper={() => navigate('scraper')} />
+              <EmptyDataState
+                title="EDA & Outliers"
+                onUpload={() => navigate('upload')}
+                onScrape={() => navigate('scraper')}
+              />
             ))}
 
           {activeSection === 'charts' &&
-            (scrapeResult && cleaningOutput && edaOutput ? (
+            (dataset && cleaningOutput && edaOutput ? (
               <ChartsView
                 records={cleaningOutput.cleanedRecords}
-                columns={scrapeResult.meta.columns}
+                columns={dataset.meta.columns}
                 eda={edaOutput}
               />
             ) : (
-              <EmptyDataState title="Visualizations" onGoToScraper={() => navigate('scraper')} />
+              <EmptyDataState
+                title="Visualizations"
+                onUpload={() => navigate('upload')}
+                onScrape={() => navigate('scraper')}
+              />
             ))}
 
           {activeSection === 'insights' &&
-            (scrapeResult && cleaningOutput && edaOutput ? (
+            (dataset && cleaningOutput && edaOutput ? (
               <InsightsView
                 insights={insights}
                 isLoading={isGeneratingInsights}
                 error={insightsError}
                 onGenerate={handleGenerateInsights}
-                sourceTitle={scrapeResult.meta.pageTitle}
+                sourceTitle={dataset.meta.pageTitle}
               />
             ) : (
-              <EmptyDataState title="AI Insights" onGoToScraper={() => navigate('scraper')} />
+              <EmptyDataState
+                title="AI Insights"
+                onUpload={() => navigate('upload')}
+                onScrape={() => navigate('scraper')}
+              />
             ))}
 
           {activeSection === 'export' &&
-            (scrapeResult && cleaningOutput && edaOutput ? (
+            (dataset && cleaningOutput && edaOutput ? (
               <ExportView
-                meta={scrapeResult.meta}
-                rawRecords={scrapeResult.records}
+                meta={dataset.meta}
+                rawRecords={dataset.records}
                 cleanedRecords={cleaningOutput.cleanedRecords}
-                columns={scrapeResult.meta.columns}
+                columns={dataset.meta.columns}
                 cleaning={cleaningOutput.summary}
                 eda={edaOutput}
                 insights={insights}
               />
             ) : (
-              <EmptyDataState title="Export & Report" onGoToScraper={() => navigate('scraper')} />
+              <EmptyDataState
+                title="Reports & Export"
+                onUpload={() => navigate('upload')}
+                onScrape={() => navigate('scraper')}
+              />
             ))}
         </main>
       </div>

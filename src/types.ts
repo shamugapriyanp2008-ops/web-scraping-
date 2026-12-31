@@ -5,9 +5,14 @@ export interface ScrapeMeta {
   finalUrl: string;
   pageTitle: string;
   pageDescription: string;
+  sourceKind?: 'upload' | 'scrape';
+  fileName?: string;
+  fileSizeBytes?: number;
+  sheetName?: string;
+  availableSheets?: string[];
   httpStatus: number;
   fetchDurationMs: number;
-  strategy: 'table' | 'catalog' | 'quotes' | 'hackernews' | 'articles' | 'headings';
+  strategy: 'table' | 'catalog' | 'quotes' | 'hackernews' | 'articles' | 'headings' | 'upload';
   strategyLabel: string;
   pagesFetched: number;
   robotsAllowed: boolean;
@@ -25,15 +30,18 @@ export interface ScrapeResult {
   records: DataRecord[];
 }
 
-export type MissingStrategy = 'keep' | 'fill_median_mode' | 'drop_rows';
+export type MissingStrategy = 'keep' | 'fill_median_mode' | 'fill_mean_mode' | 'drop_rows';
+export type OutlierTreatment = 'keep' | 'cap' | 'remove';
 
 export interface CleaningOptions {
   removeDuplicates: boolean;
   trimWhitespace: boolean;
   stripSpecialChars: boolean;
+  normalizeCasing: boolean;
   convertDataTypes: boolean;
   removeInvalidRows: boolean;
   missingStrategy: MissingStrategy;
+  outlierTreatment: OutlierTreatment;
 }
 
 export interface ColumnConversionInfo {
@@ -54,6 +62,10 @@ export interface CleaningSummary {
   missingFilledCount: number;
   whitespaceNormalizedCount: number;
   specialCharsCleanedCount: number;
+  caseNormalizedCount: number;
+  outliersDetectedBefore: number;
+  outliersCappedCount: number;
+  outlierRowsRemoved: number;
   missingBefore: number;
   missingAfter: number;
   conversions: ColumnConversionInfo[];
@@ -68,6 +80,26 @@ export interface ColumnProfile {
   missingPct: number;
   uniqueCount: number;
   sampleValue: string;
+  isImportant: boolean;
+  importanceReason?: string;
+}
+
+export interface OutlierSummary {
+  column: string;
+  count: number;
+  q1: number;
+  median: number;
+  q3: number;
+  iqr: number;
+  lowerFence: number;
+  upperFence: number;
+  min: number;
+  max: number;
+  whiskerLow: number;
+  whiskerHigh: number;
+  outlierCount: number;
+  outlierPct: number;
+  outlierValues: number[];
 }
 
 export interface NumericStats {
@@ -113,8 +145,10 @@ export interface EDAResult {
   numericColumns: string[];
   categoricalColumns: string[];
   textColumns: string[];
+  importantColumns: Array<{ name: string; reason: string }>;
   columnProfiles: ColumnProfile[];
   numericStats: NumericStats[];
+  outlierSummaries: OutlierSummary[];
   categoryDistributions: CategoryDistribution[];
   correlationColumns: string[];
   correlationMatrix: number[][];
@@ -133,6 +167,7 @@ export interface AIInsightsResponse {
 
 export type ActiveSection =
   | 'overview'
+  | 'upload'
   | 'scraper'
   | 'cleaning'
   | 'eda'
