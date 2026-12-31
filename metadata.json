@@ -1,0 +1,6 @@
+{
+  "name": "Web Scraping & EDA Dashboard",
+  "description": "Collect real-time public web data, clean and preprocess records, run exploratory data analysis with interactive visualizations, generate AI-powered analytical insights, and export CSV, Excel, JSON, and summary reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
